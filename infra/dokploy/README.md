@@ -125,6 +125,9 @@ docker compose -f infra/dokploy/docker-compose.yml config   # local validation
 - `postgres` and `redis` are only reachable inside the Compose network.
 - Crawl endpoints require the `worker` and `redis` services; this stack runs
   both.
+- ARM64 hosts: the upstream `html-to-md` Dockerfile hardcoded
+  `GOARCH=amd64`. This fork builds it for the native build architecture, so
+  the service also starts on ARM VPS hosts.
 - Minimum sizing: 4 GB RAM / 10 GB disk. 8 GB RAM or more is strongly
   recommended once Camoufox, the worker, and yt-engine are all running.
 
