@@ -1,5 +1,10 @@
 # HeadlessX stack for Dokploy (Docker Compose application).
 #
+# Deploy one Compose application per HeadlessX instance. When running several
+# instances on one VPS, enable Dokploy "Isolated Deployments" for each app;
+# otherwise the shared dokploy-network gives every stack an `api` and `web`
+# DNS alias and the dashboards can reach the wrong API.
+#
 # Differences from infra/docker/docker-compose.yml:
 # - no `profiles` (Dokploy does not run `docker compose --profile all`)
 # - no host `ports`; only internal `expose` + Dokploy/Traefik domains

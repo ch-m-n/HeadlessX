@@ -32,9 +32,23 @@ meant to be the admin surface.
 
 ### Host ports and multiple stacks
 
-Container ports are fixed (`web=3000`, `api=8000`, `vnc=6080`) because Dokploy
-domains target them. Host ports are **optional and configurable**, so several
-HeadlessX stacks can run on one VPS without colliding.
+Run **one Dokploy Compose application per HeadlessX instance**. Do not put two
+HeadlessX copies into the same Compose file: service names, Postgres, Redis,
+volumes and the `api`/`web` DNS names would collide.
+
+Each Dokploy Compose app is started with its own `docker compose -p <app-name>`
+project, so images, containers, volumes and the default network are already
+isolated. Two remaining shared resources need attention:
+
+1. **Host ports** — container ports are fixed (`web=3000`, `api=8000`,
+   `vnc=6080`) because Dokploy domains target them. Host ports are optional and
+   configurable.
+2. **`dokploy-network` DNS aliases** — when a domain is added, Dokploy attaches
+   the selected service to the shared `dokploy-network`. Two stacks with an
+   `api` service can then both answer to the DNS name `api`, so the dashboard of
+   stack A may reach stack B's API. Enable **Isolated Deployments** in every
+   HeadlessX app (Dokploy → app → Advanced). Dokploy then creates a per-app
+   network, attaches Traefik to it, and service names no longer collide.
 
 By default the host ports are left unset. Docker then picks a random loopback
 port for each stack, which is enough when you use Dokploy domains and cannot
@@ -59,8 +73,11 @@ WEB_HOST_PORT=34873
 VNC_WEB_HOST_PORT=36081
 ```
 
-- Dokploy domains still work independently of these host ports.
+- Dokploy domains still work independently of these host ports; use one unique
+  hostname per stack (for example `hx1-api`, `hx2-api`).
 - If you only use domains, do not set the `*_HOST_PORT` variables at all.
+- Each app gets its own `browser_profile` volume, so Facebook/Shopee logins are
+  not shared between instances.
 - Do not expose `WEB_HOST_PORT` or `VNC_WEB_HOST_PORT` publicly without
   authentication: the dashboard has no built-in login and noVNC grants control
   of the logged-in browser. Use a firewall, Cloudflare Access, or a VPN.
