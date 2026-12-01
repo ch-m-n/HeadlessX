@@ -52,7 +52,10 @@ isolated. Two remaining shared resources need attention:
 
 By default the host ports are left unset. Docker then picks a random loopback
 port for each stack, which is enough when you use Dokploy domains and cannot
-collide. To use fixed host ports, set unique values per stack:
+collide. To use fixed host ports, set unique values per stack in the Dokploy
+app's **Environment** tab (Dokploy writes them to the `infra/dokploy/.env` used
+by `docker compose --env-file`; editing `.env.example` in the repo does not
+change a deployed app):
 
 ```env
 # Keep 127.0.0.1 unless you have a firewall/reverse proxy in front.
