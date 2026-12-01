@@ -13,7 +13,18 @@ declare global {
 
 export const ApiKeyGuard = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const apiKey = req.headers['x-api-key'] as string | undefined;
+        const rawApiKey = req.headers['x-api-key'] ?? req.headers['x-token'];
+        const authorization = req.headers['authorization'];
+        let apiKey = Array.isArray(rawApiKey) ? rawApiKey[0] : rawApiKey;
+
+        // Older clients (including n8n-nodes-headlessx v2.0.1) send a standard
+        // bearer token instead of x-api-key.
+        if (!apiKey && typeof authorization === 'string') {
+            const match = authorization.match(/^Bearer\s+(.+)$/i);
+            if (match) {
+                apiKey = match[1].trim();
+            }
+        }
 
         if (!apiKey) {
             return res.status(401).json({ success: false, error: { code: 'MISSING_API_KEY', message: 'x-api-key header is missing' } });

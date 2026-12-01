@@ -99,6 +99,44 @@ Other useful routes:
 
 All routes except `/api/health` require the `x-api-key` header.
 
+### Community node (`n8n-nodes-headlessx`)
+
+The published npm node is v2.0.1 and still calls the old HeadlessX v2.0 paths
+(`/api/website/*`, `/api/google-serp/*`, `/api/status`) with
+`Authorization: Bearer <key>`. This fork exposes those as compatibility aliases
+and accepts bearer tokens, so the installed node works without rebuilding n8n.
+
+Create a **HeadlessX API** credential:
+
+| Field | Value |
+| --- | --- |
+| Base URL | `https://headlessx-api.example.com` (no `/api`) |
+| API Token | `hx_...` from the dashboard API Keys page |
+
+Use the **HeadlessX** node:
+
+- **Website → Extract Content** returns `markdown`, `title`, `metadata`.
+- **Website → Extract HTML / Extract HTML (JS)** returns `html` (also mirrored
+  into `data` for the old node).
+- **Website → Take Screenshot** returns a JPEG binary in `data`.
+- **Google SERP → Search** works after the one-time cookie bootstrap below.
+- **Proxy** operations work.
+- **Profile** operations return `501`: browser profiles were removed in v2.1.
+
+The compatibility endpoints are:
+
+| Old path | Current path |
+| --- | --- |
+| `POST /api/website/html` | `POST /api/operators/website/scrape/html` |
+| `POST /api/website/html-js` | `POST /api/operators/website/scrape/html-js` |
+| `POST /api/website/content` | `POST /api/operators/website/scrape/content` |
+| `POST /api/website/screenshot` | `POST /api/operators/website/scrape/screenshot` |
+| `POST /api/google-serp/search` | `POST /api/operators/google/ai-search/search` |
+| `GET /api/status` | `GET /api/health` |
+
+New workflows should still prefer the `/api/operators/*` routes or the MCP
+endpoint.
+
 ## 4. Google AI Search (optional)
 
 The shared browser profile must be bootstrapped once:

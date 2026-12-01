@@ -88,6 +88,11 @@ app.use('/api/proxies', proxyRoutes);
 import jobRoutes from './routes/jobs/jobRoutes';
 app.use('/api/jobs', jobRoutes);
 
+// Legacy paths for older clients (n8n-nodes-headlessx v2.0.1).
+// New integrations should use /api/operators/*.
+import legacyCompatRoutes from './routes/legacyCompatRoutes';
+app.use('/api', legacyCompatRoutes);
+
 // MCP: /mcp
 import { handleMcpRequest } from './mcp/server';
 app.all('/mcp', handleMcpRequest);
