@@ -1,0 +1,219 @@
+# HeadlessX stack for Dokploy (Docker Compose application).
+#
+# Differences from infra/docker/docker-compose.yml:
+# - no `profiles` (Dokploy does not run `docker compose --profile all`)
+# - no host `ports`; only internal `expose` + Dokploy/Traefik domains
+# - no fixed `container_name` so several stacks can coexist
+# - log rotation so a busy browser stack cannot fill the VPS disk
+#
+# Build context is the repository root because this file lives in infra/dokploy.
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-headlessx}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-headlessx}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging: &default-logging
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging: *default-logging
+
+  html-to-md:
+    build:
+      context: ../..
+      dockerfile: apps/go-html-to-md-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      PORT: "8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging: *default-logging
+
+  yt-engine:
+    build:
+      context: ../..
+      dockerfile: infra/docker/yt-engine.Dockerfile
+    restart: unless-stopped
+    environment:
+      YT_ENGINE_PORT: ${YT_ENGINE_PORT:-8090}
+      YT_ENGINE_TEMP_DIR: ${YT_ENGINE_TEMP_DIR:-/app/tmp/yt-engine}
+      YT_ENGINE_JOB_TTL_HOURS: ${YT_ENGINE_JOB_TTL_HOURS:-12}
+    volumes:
+      - yt_engine_tmp:/app/tmp/yt-engine
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8090/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging: *default-logging
+
+  api:
+    build:
+      context: ../..
+      dockerfile: infra/docker/api.Dockerfile
+    restart: unless-stopped
+    # Firefox/Camoufox needs a larger /dev/shm than the 64 MB default.
+    shm_size: "1gb"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      html-to-md:
+        condition: service_healthy
+      yt-engine:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-headlessx}?schema=public
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      HTML_TO_MARKDOWN_SERVICE_URL: ${HTML_TO_MARKDOWN_SERVICE_URL:-http://html-to-md:8080}
+      HTML_TO_MARKDOWN_TIMEOUT_MS: ${HTML_TO_MARKDOWN_TIMEOUT_MS:-60000}
+      PORT: "8000"
+      HOST: 0.0.0.0
+      NODE_ENV: production
+      WEB_PORT: "3000"
+      FRONTEND_URL: ${FRONTEND_URL:-}
+      DASHBOARD_INTERNAL_API_KEY: ${DASHBOARD_INTERNAL_API_KEY:?DASHBOARD_INTERNAL_API_KEY is required}
+      CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:?CREDENTIAL_ENCRYPTION_KEY is required}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+      EXA_API_KEY: ${EXA_API_KEY:-}
+      YT_ENGINE_URL: ${YT_ENGINE_URL:-http://yt-engine:8090}
+      YT_ENGINE_TIMEOUT_MS: ${YT_ENGINE_TIMEOUT_MS:-45000}
+      BROWSER_WINDOW_WIDTH: ${BROWSER_WINDOW_WIDTH:-}
+      BROWSER_WINDOW_HEIGHT: ${BROWSER_WINDOW_HEIGHT:-}
+      DISPLAY: ${HEADLESSX_DISPLAY:-:99}
+      HEADLESSX_ENABLE_MANAGED_DISPLAY: "1"
+      HEADLESSX_ENABLE_VNC: "1"
+      HEADLESSX_DISPLAY: ${HEADLESSX_DISPLAY:-:99}
+      HEADLESSX_DISPLAY_WIDTH: ${HEADLESSX_DISPLAY_WIDTH:-1440}
+      HEADLESSX_DISPLAY_HEIGHT: ${HEADLESSX_DISPLAY_HEIGHT:-900}
+      HEADLESSX_DISPLAY_DEPTH: ${HEADLESSX_DISPLAY_DEPTH:-24}
+      HEADLESSX_VNC_PORT: "5900"
+      HEADLESSX_VNC_WEB_PORT: "6080"
+      HEADLESSX_VNC_PASSWORD: ${HEADLESSX_VNC_PASSWORD:?HEADLESSX_VNC_PASSWORD is required}
+      HEADLESSX_VNC_ALLOW_NO_PASSWORD: "0"
+      HEADLESSX_VNC_PUBLIC_URL: ${HEADLESSX_VNC_PUBLIC_URL:-}
+      BULLMQ_QUEUE_NAME: ${BULLMQ_QUEUE_NAME:-headlessx-jobs}
+      QUEUE_WORKER_CONCURRENCY: ${QUEUE_WORKER_CONCURRENCY:-2}
+      QUEUE_JOB_ATTEMPTS: ${QUEUE_JOB_ATTEMPTS:-3}
+      QUEUE_JOB_BACKOFF_MS: ${QUEUE_JOB_BACKOFF_MS:-5000}
+      QUEUE_STREAM_POLL_MS: ${QUEUE_STREAM_POLL_MS:-1000}
+    # Dokploy routes a domain to these container ports. Nothing is published on
+    # the host, so Postgres/Redis stay private and ports cannot collide.
+    expose:
+      - "8000" # API + /mcp
+      - "6080" # noVNC for Google cookie bootstrap (optional domain)
+    volumes:
+      - api_models:/app/apps/api/models
+      - browser_profile:/app/apps/api/data/browser-profile
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8000/api/health').then((res)=>process.exit(res.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+    logging: *default-logging
+
+  worker:
+    build:
+      context: ../..
+      dockerfile: infra/docker/api.Dockerfile
+    restart: unless-stopped
+    shm_size: "1gb"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      html-to-md:
+        condition: service_healthy
+    command: ["/usr/local/bin/headlessx-worker-entrypoint"]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-headlessx}?schema=public
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      HTML_TO_MARKDOWN_SERVICE_URL: ${HTML_TO_MARKDOWN_SERVICE_URL:-http://html-to-md:8080}
+      HTML_TO_MARKDOWN_TIMEOUT_MS: ${HTML_TO_MARKDOWN_TIMEOUT_MS:-60000}
+      HOST: 0.0.0.0
+      NODE_ENV: production
+      DASHBOARD_INTERNAL_API_KEY: ${DASHBOARD_INTERNAL_API_KEY:?DASHBOARD_INTERNAL_API_KEY is required}
+      CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:?CREDENTIAL_ENCRYPTION_KEY is required}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+      EXA_API_KEY: ${EXA_API_KEY:-}
+      YT_ENGINE_URL: ${YT_ENGINE_URL:-http://yt-engine:8090}
+      YT_ENGINE_TIMEOUT_MS: ${YT_ENGINE_TIMEOUT_MS:-45000}
+      BROWSER_WINDOW_WIDTH: ${BROWSER_WINDOW_WIDTH:-}
+      BROWSER_WINDOW_HEIGHT: ${BROWSER_WINDOW_HEIGHT:-}
+      BULLMQ_QUEUE_NAME: ${BULLMQ_QUEUE_NAME:-headlessx-jobs}
+      QUEUE_WORKER_CONCURRENCY: ${QUEUE_WORKER_CONCURRENCY:-2}
+      QUEUE_JOB_ATTEMPTS: ${QUEUE_JOB_ATTEMPTS:-3}
+      QUEUE_JOB_BACKOFF_MS: ${QUEUE_JOB_BACKOFF_MS:-5000}
+      QUEUE_STREAM_POLL_MS: ${QUEUE_STREAM_POLL_MS:-1000}
+    volumes:
+      - api_models:/app/apps/api/models
+    logging: *default-logging
+
+  web:
+    build:
+      context: ../..
+      dockerfile: infra/docker/web.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      WEB_PORT: "3000"
+      INTERNAL_API_URL: http://api:8000
+      NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL:-}
+      NODE_ENV: production
+      DASHBOARD_INTERNAL_API_KEY: ${DASHBOARD_INTERNAL_API_KEY:?DASHBOARD_INTERNAL_API_KEY is required}
+    expose:
+      - "3000" # dashboard
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/').then((res)=>process.exit(res.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+    logging: *default-logging
+
+volumes:
+  pgdata:
+  browser_profile:
+  yt_engine_tmp:
+  api_models:
