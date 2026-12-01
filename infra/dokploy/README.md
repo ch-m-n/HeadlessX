@@ -33,12 +33,15 @@ meant to be the admin surface.
 ### Host ports and multiple stacks
 
 Container ports are fixed (`web=3000`, `api=8000`, `vnc=6080`) because Dokploy
-domains target them. Host ports are configurable, so several HeadlessX stacks
-can run on one VPS without colliding:
+domains target them. Host ports are **optional and configurable**, so several
+HeadlessX stacks can run on one VPS without colliding.
+
+By default the host ports are left unset. Docker then picks a random loopback
+port for each stack, which is enough when you use Dokploy domains and cannot
+collide. To use fixed host ports, set unique values per stack:
 
 ```env
-# Bind address for published host ports. Keep 127.0.0.1 unless you have a
-# firewall/reverse proxy. Set 0.0.0.0 only for deliberate public host access.
+# Keep 127.0.0.1 unless you have a firewall/reverse proxy in front.
 BIND_ADDRESS=127.0.0.1
 
 # Unique per stack on the same VPS
@@ -57,9 +60,7 @@ VNC_WEB_HOST_PORT=36081
 ```
 
 - Dokploy domains still work independently of these host ports.
-- If you only use domains and never need host access, keep `BIND_ADDRESS=127.0.0.1`
-  and still give each stack unique host ports (otherwise the second stack fails
-  to bind). You may also delete the `ports:` blocks from the compose file.
+- If you only use domains, do not set the `*_HOST_PORT` variables at all.
 - Do not expose `WEB_HOST_PORT` or `VNC_WEB_HOST_PORT` publicly without
   authentication: the dashboard has no built-in login and noVNC grants control
   of the logged-in browser. Use a firewall, Cloudflare Access, or a VPN.
